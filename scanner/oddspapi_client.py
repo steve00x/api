@@ -38,7 +38,8 @@ class QuotaExceeded(OddsPapiError):
 def _error_info(resp: httpx.Response) -> tuple[str | None, float | None]:
     """Return (error.code, retryMs in seconds) from an OddsPapi error body."""
     try:
-        err = resp.json().get("error", {})
+        body = resp.json()
+        err = body.get("error", body)  # docs show both nested and top-level shapes
     except (ValueError, AttributeError):
         return None, None
     if not isinstance(err, dict):

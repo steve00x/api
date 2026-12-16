@@ -34,3 +34,13 @@ Read from the official v4 docs at https://oddspapi.io/docs on 2026-12-16.
 - Market level: `bookmakerMarketId`, `marketActive`.
 - Price level: `active`, `price`, `betslip` (often null), `bookmakerOutcomeId`, `bookmakerChangedAt`, `changedAt`, `limit`, `mainLine`.
 - A price is usable only if `bookmakerIsActive` and not `suspended` and `marketActive` and `active`. An old `changedAt` alone does not mean stale.
+
+## Other endpoints worth knowing
+- **`GET /v4/historical-odds?fixtureId=..&bookmakers=a,b,c`** never uses quota (3 s between calls, max 3 bookmakers). On the free plan it only works for finished fixtures (`statusId=2`). History goes back to January 2026. Use it to backtest Pinnacle vs Betika before paying for a plan.
+- **`GET /v4/settlements?fixtureId=..`** grades each outcome: `WIN`, `LOSE`, `HALFWIN`, `HALFLOSS`, `PUSH`, `CANCELLED`, `UNDECIDED`. Useful for grading the bets we placed (quarter lines included).
+- `odds-by-tournaments` returns participant IDs, not team names. Names come from `GET /v4/participants?sportId=10` (one map of id to name, cache it) or `/v4/fixtures` (has `participant1Name` / `participant2Name`).
+- `GET /v4/tournaments?sportId=10` gives `tournamentId`, name, country and counts of upcoming fixtures, to pick `TOURNAMENT_IDS`.
+- `GET /v4/fixtures` needs `tournamentId`, or `sportId` with a `from`/`to` window (under 10 days apart).
+- `POST /v4/account/refresh-api-key` rotates the key if it leaks.
+- Polling advice from the docs: cache reference data once a day, poll rarely far from kick-off and more often near it, and only react when `changedAt` moves.
+- v4 has no WebSocket; v5 (enterprise, separate keys) has streaming, real-time Pinnacle and no monthly quota.
