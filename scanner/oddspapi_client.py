@@ -11,25 +11,40 @@ log = logging.getLogger(__name__)
 
 BASE_URL = "https://api.oddspapi.io/v4"
 
-# Minimum seconds between two calls to the same endpoint (per API key).
-# /sports and /bookmakers are documented at 0.5 s; others default to 1 s
-# until we have their docs.
+# Minimum seconds between two calls to the same endpoint, per API key
+# (docs: oddspapi.io/docs/errors#rate-limits). Calls to different endpoints
+# do not slow each other down. A call refused with 429 still uses quota.
 ENDPOINT_INTERVALS = {
-    "/sports": 0.5,
-    "/bookmakers": 0.5,
-    "/markets": 1.0,
-    "/account": 1.0,
-    "/tournaments": 1.0,
+    "/odds": 0.25,
+    "/fixture": 0.25,
+    "/historical-odds": 3.0,
 }
-DEFAULT_INTERVAL = 1.0
+DEFAULT_INTERVAL = 0.5  # every other v4 endpoint
 
 
 class OddsPapiError(RuntimeError):
-    def __init__(self, status: int, body: str, path: str):
-        super().__init__(f"OddsPapi {path} -> HTTP {status}: {body[:300]}")
+    def __init__(self, status: int, body: str, path: str, code: str | None = None):
+        super().__init__(f"OddsPapi {path} -> HTTP {status} {code or ''}: {body[:300]}")
         self.status = status
         self.body = body
         self.path = path
+        self.code = code
+
+
+class QuotaExceeded(OddsPapiError):
+    """REQUEST_LIMIT_EXCEEDED: the plan's request quota is used up. Retrying does not help."""
+
+
+def _error_info(resp: httpx.Response) -> tuple[str | None, float | None]:
+    """Return (error.code, retryMs in seconds) from an OddsPapi error body."""
+    try:
+        err = resp.json().get("error", {})
+    except (ValueError, AttributeError):
+        return None, None
+    if not isinstance(err, dict):
+        return None, None
+    retry_ms = err.get("retryMs")
+    return err.get("code"), (retry_ms / 1000.0 if isinstance(retry_ms, (int, float)) else None)
 
 
 class OddsPapiClient:
@@ -89,18 +104,20 @@ class OddsPapiClient:
 
             if resp.status_code == 200:
                 return resp.json()
+            code, retry_s = _error_info(resp)
+            if resp.status_code == 429 and code == "REQUEST_LIMIT_EXCEEDED":
+                raise QuotaExceeded(resp.status_code, resp.text, path, code)
             if resp.status_code == 429 or resp.status_code >= 500:
-                retry_after = resp.headers.get("Retry-After")
-                wait = float(retry_after) if retry_after and retry_after.replace(".", "", 1).isdigit() else backoff
-                log.warning("%s -> HTTP %d, retrying in %.1fs", path, resp.status_code, wait)
+                wait = retry_s if retry_s is not None else backoff
+                log.warning("%s -> HTTP %d %s, retrying in %.2fs", path, resp.status_code, code or "", wait)
                 if attempt == self._max_retries:
                     break
                 self._sleep(wait)
                 backoff = min(backoff * 2, 30)
                 continue
-            # 4xx other than 429: not retryable (bad key, bad params ...)
-            raise OddsPapiError(resp.status_code, resp.text, path)
-        raise OddsPapiError(resp.status_code, resp.text, path)
+            # Other 4xx (bad key, restricted bookmaker, bad params): not retryable.
+            raise OddsPapiError(resp.status_code, resp.text, path, code)
+        raise OddsPapiError(resp.status_code, resp.text, path, code)
 
     # -- endpoints ---------------------------------------------------------
     def sports(self, language: str = "en") -> list[dict]:
@@ -119,15 +136,19 @@ class OddsPapiClient:
     def tournaments(self, sport_id: int, **params: Any) -> Any:
         return self.get("/tournaments", sportId=sport_id, **params)
 
-    def odds_by_tournaments(self, tournament_ids: list[int] | str, bookmakers: list[str] | str, **params: Any) -> Any:
-        if not isinstance(tournament_ids, str):
-            tournament_ids = ",".join(str(t) for t in tournament_ids)
-        if not isinstance(bookmakers, str):
+    def fixtures(self, **params: Any) -> Any:
+        return self.get("/fixtures", **params)
+
+    def odds(self, fixture_id: str, bookmakers: list[str] | str | None = None, **params: Any) -> Any:
+        if bookmakers is not None and not isinstance(bookmakers, str):
             bookmakers = ",".join(bookmakers)
-        return self.get(
-            "/odds-by-tournaments",
-            tournamentIds=tournament_ids,
-            bookmakers=bookmakers,
-            oddsFormat="decimal",
-            **params,
-        )
+        return self.get("/odds", fixtureId=fixture_id, bookmakers=bookmakers, **params)
+
+    def odds_by_tournaments(self, tournament_ids: list[int] | str, bookmaker: str, **params: Any) -> list[dict]:
+        """Odds for every upcoming fixture of up to 5 tournaments, for exactly ONE bookmaker."""
+        if not isinstance(tournament_ids, str):
+            ids = [str(t) for t in tournament_ids]
+            if not 1 <= len(ids) <= 5:
+                raise ValueError("odds-by-tournaments takes 1 to 5 tournament IDs per call")
+            tournament_ids = ",".join(ids)
+        return self.get("/odds-by-tournaments", tournamentIds=tournament_ids, bookmaker=bookmaker, **params)
