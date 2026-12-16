@@ -12,12 +12,13 @@ log = logging.getLogger(__name__)
 BASE_URL = "https://api.oddspapi.io/v4"
 
 # Minimum seconds between two calls to the same endpoint (per API key).
-# /sports is documented at 0.5 s; metadata endpoints at 1 req/sec.
-# Anything not listed falls back to DEFAULT_INTERVAL.
+# /sports and /bookmakers are documented at 0.5 s; others default to 1 s
+# until we have their docs.
 ENDPOINT_INTERVALS = {
     "/sports": 0.5,
+    "/bookmakers": 0.5,
     "/markets": 1.0,
-    "/bookmakers": 1.0,
+    "/account": 1.0,
     "/tournaments": 1.0,
 }
 DEFAULT_INTERVAL = 1.0
@@ -110,6 +111,10 @@ class OddsPapiClient:
 
     def bookmakers(self, **params: Any) -> Any:
         return self.get("/bookmakers", **params)
+
+    def account(self) -> Any:
+        """Plan details, including which bookmakers this key may request."""
+        return self.get("/account")
 
     def tournaments(self, sport_id: int, **params: Any) -> Any:
         return self.get("/tournaments", sportId=sport_id, **params)
