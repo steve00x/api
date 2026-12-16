@@ -1,0 +1,27 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Discover markets",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/scanner/discoverMarkets.js",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "Backtest (14 days, compare excise)",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/scanner/backtest.js",
+      "args": ["--days", "14", "--excise", "0,0.125,0.15"],
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "Tests",
+      "type": "node",
+      "request": "launch",
+      "runtimeArgs": ["--test"],
+      "console": "integratedTerminal"
+    }
+  ]
+}
